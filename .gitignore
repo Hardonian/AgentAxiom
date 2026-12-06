@@ -230,3 +230,6 @@ __marimo__/
 
 # Local throwaway evidence from manual checks
 .tmp-evidence/
+.agentaxiom/
+*.processing
+promptfooconfig.json
