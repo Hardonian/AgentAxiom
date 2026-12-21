@@ -8,6 +8,7 @@ execution and can append the resulting calls to the recorded Invocation.
 from __future__ import annotations
 
 import json
+import math
 import random
 import time
 from collections.abc import Callable
@@ -66,7 +67,7 @@ def classify_provider_error(exc: BaseException, *, attempts: int = 1) -> Provide
         exc.attempts = attempts
         return exc
     status = getattr(exc, "code", None)
-    if not isinstance(status, int):
+    if not isinstance(status, int) or isinstance(status, bool):
         status = None
     provider_code = getattr(exc, "status", None)
     provider_code = provider_code if isinstance(provider_code, str) else None
@@ -121,11 +122,18 @@ class RetryPolicy:
     jitter: float = 0.25
 
     def __post_init__(self) -> None:
-        if self.max_attempts < 1:
+        if not isinstance(self.max_attempts, int) or isinstance(self.max_attempts, bool) or self.max_attempts < 1:
             raise ValueError("max_attempts must be >= 1")
-        if self.initial_backoff_s <= 0 or self.max_backoff_s <= 0:
-            raise ValueError("backoff durations must be positive")
-        if not 0 <= self.jitter < 1:
+        for attr in ("initial_backoff_s", "max_backoff_s"):
+            val = getattr(self, attr)
+            if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(val) or val <= 0:
+                raise ValueError("backoff durations must be positive")
+        if (
+            not isinstance(self.jitter, (int, float))
+            or isinstance(self.jitter, bool)
+            or not math.isfinite(self.jitter)
+            or not 0 <= self.jitter < 1
+        ):
             raise ValueError("jitter must be in [0, 1)")
 
     def backoff_for(self, attempt: int, *, rand: Callable[[], float] = random.random) -> float:
@@ -173,7 +181,12 @@ class GeminiVertexClient:
             from google import genai
         except ImportError as exc:
             raise ImportError("Install AgentAxiom's Vertex extra: pip install -e '.[vertex]'") from exc
-        if timeout_s is not None and timeout_s <= 0:
+        if timeout_s is not None and (
+            not isinstance(timeout_s, (int, float))
+            or isinstance(timeout_s, bool)
+            or not math.isfinite(timeout_s)
+            or timeout_s <= 0
+        ):
             raise ValueError("timeout_s must be positive")
         http_options = {"timeout": timeout_s} if timeout_s is not None else None
         self._client = (
@@ -211,22 +224,31 @@ class GeminiVertexClient:
             if hasattr(response, "model_dump")
             else {"text": getattr(response, "text", None)}
         )
-        usage = raw.get("usage_metadata", {})
-        candidates = raw.get("candidates", [])
-        grounding = candidates[0].get("grounding_metadata", {}) if candidates else {}
-        parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+        usage = raw.get("usage_metadata") or {}
+        candidates = raw.get("candidates") or []
+        first_cand = candidates[0] if candidates and isinstance(candidates[0], dict) else {}
+        grounding = first_cand.get("grounding_metadata") or {}
+        parts = (first_cand.get("content") or {}).get("parts") or []
         tool_calls = [
             {"name": part["function_call"].get("name"), "arguments": part["function_call"].get("args", {})}
             for part in parts
-            if "function_call" in part
+            if isinstance(part, dict) and isinstance(part.get("function_call"), dict)
         ]
 
-        thought_parts = [str(part.get("text", "")) for part in parts if part.get("thought") and part.get("text")]
+        thought_parts = [
+            str(part.get("text", ""))
+            for part in parts
+            if isinstance(part, dict) and part.get("thought") and part.get("text")
+        ]
         thought_text = "\n".join(thought_parts) if thought_parts else None
 
         response_text = getattr(response, "text", None)
         if not response_text:
-            non_thought = [str(part["text"]) for part in parts if not part.get("thought") and part.get("text")]
+            non_thought = [
+                str(part["text"])
+                for part in parts
+                if isinstance(part, dict) and not part.get("thought") and part.get("text")
+            ]
             response_text = "\n".join(non_thought) or None
 
         try:
@@ -238,15 +260,17 @@ class GeminiVertexClient:
         except json.JSONDecodeError:
             structured = None
 
-        cached_tokens = usage.get("cached_content_token_count", 0)
+        cached_tokens = usage.get("cached_content_token_count", 0) or 0
+        token_details = usage.get("candidates_token_details") or {}
         thoughts_tokens = (
-            usage.get("candidates_token_details", {}).get("thoughts_token_count", 0)
+            (token_details.get("thoughts_token_count", 0) if isinstance(token_details, dict) else 0)
             or usage.get("thoughts_token_count", 0)
+            or 0
         )
         token_usage = {
-            "input": usage.get("prompt_token_count", 0),
-            "output": usage.get("candidates_token_count", 0),
-            "total": usage.get("total_token_count", 0),
+            "input": usage.get("prompt_token_count", 0) or 0,
+            "output": usage.get("candidates_token_count", 0) or 0,
+            "total": usage.get("total_token_count", 0) or 0,
         }
         if cached_tokens:
             token_usage["cached"] = cached_tokens
@@ -272,7 +296,7 @@ class GeminiVertexClient:
             tool_calls=tool_calls,
             citations=grounding.get("grounding_chunks", []),
             grounding=grounding_dict,
-            safety={"ratings": candidates[0].get("safety_ratings", []) if candidates else []},
+            safety={"ratings": first_cand.get("safety_ratings", [])},
             token_usage=token_usage,
             latency_ms=round((time.perf_counter() - started) * 1000, 2),
             estimated_cost_usd=self.pricing.estimate(self.model, token_usage),

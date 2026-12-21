@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -17,6 +18,16 @@ class ReplayPolicy:
     max_live_calls: int = 0
     max_live_cost_usd: float = 0.0
     max_cost_per_call_usd: float = 0.0
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.live_verification, bool):
+            raise ValueError("live_verification must be a boolean")
+        if not isinstance(self.max_live_calls, int) or isinstance(self.max_live_calls, bool) or self.max_live_calls < 0:
+            raise ValueError("max_live_calls must be a non-negative integer")
+        for field_name in ("max_live_cost_usd", "max_cost_per_call_usd"):
+            value = getattr(self, field_name)
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"{field_name} must be a non-negative finite number")
 
 
 class ReplayRunner:
@@ -37,9 +48,12 @@ class ReplayRunner:
         if self.live_cost + self.policy.max_cost_per_call_usd > self.policy.max_live_cost_usd:
             raise PermissionError("remaining live-cost budget is smaller than the per-call ceiling")
         invocation = self.client.invoke(recorded.scenario)
-        if self.live_cost + invocation.estimated_cost_usd > self.policy.max_live_cost_usd:
+        cost = invocation.estimated_cost_usd
+        if not isinstance(cost, (int, float)) or isinstance(cost, bool) or not math.isfinite(cost) or cost < 0:
+            raise PermissionError("live invocation returned an invalid estimated_cost_usd")
+        if self.live_cost + cost > self.policy.max_live_cost_usd:
             raise PermissionError("live-cost budget exceeded")
         self.live_calls += 1
-        self.live_cost += invocation.estimated_cost_usd
+        self.live_cost += cost
         replayed = Transcript(scenario=recorded.scenario, invocation=invocation, schema_version=recorded.schema_version)
         return replayed, evaluate_contract(replayed, contract)

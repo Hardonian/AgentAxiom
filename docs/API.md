@@ -6,7 +6,7 @@
   - `Turn` supports text content and multimodal parts (`Turn.parts` with GCS URIs and MIME types).
   - `Invocation` captures token usage (`input`, `output`, `cached`, `thoughts`), `thought_text`, safety ratings, grounding metadata, latency, and costs.
   - `Scenario.prompt_hash` is a deterministic SHA-256 of all turns.
-- `Contract` defines rules evaluated deterministically without calling a model:
+- `Contract` defines rules evaluated deterministically without calling a model (use `Contract.from_dict(data)` to validate untrusted JSON):
   - Output schema (JSON Schema Draft 2020-12).
   - Required and forbidden tool calls.
   - Per-tool argument and output schemas.
@@ -15,8 +15,8 @@
   - Safety thresholds (`blocked_safety_categories`, `allowed_safety_actions`).
   - Grounding confidence and datastore source validation (`min_grounding_score`, `allowed_grounding_sources`, `allowed_citation_domains`).
   - Latency and cost ceilings (`max_latency_ms`, `max_cost_usd`).
-- `evaluate_contract(transcript, contract)` returns `ContractResult`.
-- `ComparisonPolicy` defines accepted differences. `compare(baseline, candidate, policy)` returns `ComparisonResult`.
+- `evaluate_contract(transcript, contract)` returns `ContractResult` (fail-closed on missing or non-finite values).
+- `ComparisonPolicy` (and `ComparisonPolicy.from_dict(data)`) defines accepted differences. `compare(baseline, candidate, policy)` returns `ComparisonResult`.
 
 ## Google GenAI & Vertex AI Recording
 

@@ -6,10 +6,20 @@ import json
 import time
 from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Literal
 
 from .models import Invocation, Scenario, Transcript, Turn
 from .pricing import PricingCatalog
+
+
+def _normalize_role(role: Any) -> Literal["system", "user", "assistant", "tool"]:
+    if role == "model" or role == "assistant":
+        return "assistant"
+    if role == "system":
+        return "system"
+    if role == "tool":
+        return "tool"
+    return "user"
 
 
 class GeminiRecording:
@@ -41,31 +51,22 @@ def parse_turns_from_gemini_contents(contents: Any) -> list[Turn]:
             elif isinstance(item, Turn):
                 turns.append(item)
             elif isinstance(item, dict):
-                role = item.get("role", "user")
-                if role == "model":
-                    role = "assistant"
+                role = _normalize_role(item.get("role", "user"))
                 parts = item.get("parts", [])
                 text = ""
                 turn_parts: list[dict[str, Any]] = []
-                for p in parts:
-                    if isinstance(p, str):
-                        text += p
-                        turn_parts.append({"text": p})
-                    elif isinstance(p, dict):
-                        turn_parts.append(p)
-                        if "text" in p:
-                            text += p["text"]
-                turns.append(
-                    Turn(
-                        role=role if role in {"system", "user", "assistant", "tool"} else "user",
-                        content=text or None,
-                        parts=turn_parts,
-                    )
-                )
+                if isinstance(parts, list):
+                    for p in parts:
+                        if isinstance(p, str):
+                            text += p
+                            turn_parts.append({"text": p})
+                        elif isinstance(p, dict):
+                            turn_parts.append(p)
+                            if "text" in p and isinstance(p["text"], str):
+                                text += p["text"]
+                turns.append(Turn(role=role, content=text or None, parts=turn_parts))
             elif hasattr(item, "role") and hasattr(item, "parts"):
-                role = getattr(item, "role", "user")
-                if role == "model":
-                    role = "assistant"
+                role = _normalize_role(getattr(item, "role", "user"))
                 turns.append(Turn(role=role, content=str(getattr(item, "parts", ""))))
     if not turns:
         turns = [Turn(role="user", content="")]
@@ -89,24 +90,32 @@ def parse_invocation_from_gemini_response(
         if hasattr(response, "model_dump")
         else (response if isinstance(response, dict) else {"text": getattr(response, "text", None)})
     )
-    usage = raw.get("usage_metadata", {})
-    candidates = raw.get("candidates", [])
-    first_cand = candidates[0] if candidates else {}
-    grounding = first_cand.get("grounding_metadata", {})
-    parts = first_cand.get("content", {}).get("parts", [])
+    usage = raw.get("usage_metadata") or {}
+    candidates = raw.get("candidates") or []
+    first_cand = candidates[0] if candidates and isinstance(candidates[0], dict) else {}
+    grounding = first_cand.get("grounding_metadata") or {}
+    parts = (first_cand.get("content") or {}).get("parts") or []
 
     tool_calls = [
         {"name": part["function_call"].get("name"), "arguments": part["function_call"].get("args", {})}
         for part in parts
-        if "function_call" in part
+        if isinstance(part, dict) and isinstance(part.get("function_call"), dict)
     ]
 
-    thought_parts = [str(part.get("text", "")) for part in parts if part.get("thought") and part.get("text")]
+    thought_parts = [
+        str(part.get("text", ""))
+        for part in parts
+        if isinstance(part, dict) and part.get("thought") and part.get("text")
+    ]
     thought_text = "\n".join(thought_parts) if thought_parts else None
 
     response_text = getattr(response, "text", None)
     if not response_text:
-        non_thought = [str(part["text"]) for part in parts if not part.get("thought") and part.get("text")]
+        non_thought = [
+            str(part["text"])
+            for part in parts
+            if isinstance(part, dict) and not part.get("thought") and part.get("text")
+        ]
         response_text = "\n".join(non_thought) or None
 
     structured = None
@@ -117,15 +126,17 @@ def parse_invocation_from_gemini_response(
         except json.JSONDecodeError:
             structured = None
 
-    cached_tokens = usage.get("cached_content_token_count", 0)
+    cached_tokens = usage.get("cached_content_token_count", 0) or 0
+    token_details = usage.get("candidates_token_details") or {}
     thoughts_tokens = (
-        usage.get("candidates_token_details", {}).get("thoughts_token_count", 0)
+        (token_details.get("thoughts_token_count", 0) if isinstance(token_details, dict) else 0)
         or usage.get("thoughts_token_count", 0)
+        or 0
     )
     token_usage = {
-        "input": usage.get("prompt_token_count", 0),
-        "output": usage.get("candidates_token_count", 0),
-        "total": usage.get("total_token_count", 0),
+        "input": usage.get("prompt_token_count", 0) or 0,
+        "output": usage.get("candidates_token_count", 0) or 0,
+        "total": usage.get("total_token_count", 0) or 0,
     }
     if cached_tokens:
         token_usage["cached"] = cached_tokens
@@ -175,7 +186,7 @@ def record_gemini(
     if client is not None and hasattr(client, "models") and hasattr(client.models, "generate_content"):
         orig_generate = client.models.generate_content
 
-        def intercept_generate(model: str, contents: Any, config: Any = None, **kwargs):
+        def intercept_generate(model: str, contents: Any, config: Any = None, **kwargs: Any) -> Any:
             started = time.perf_counter()
             response = orig_generate(model=model, contents=contents, config=config, **kwargs)
             latency_ms = round((time.perf_counter() - started) * 1000, 2)
@@ -209,4 +220,3 @@ def record_gemini(
             client.models.generate_content = orig_generate
     else:
         yield recording
-

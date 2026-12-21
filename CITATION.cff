@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+title: "AgentAxiom: Evidence-first regression and contract testing for Gemini and Vertex AI agents"
+message: "If you use AgentAxiom in research, benchmarks, or production engineering reports, please cite it using this metadata."
+type: software
+authors:
+  - name: "Hardonian / AgentAxiom Contributors"
+repository-code: "https://github.com/Hardonian/AgentAxiom"
+url: "https://github.com/Hardonian/AgentAxiom"
+license: Apache-2.0
+version: "1.0.0"
+keywords:
+  - ai-agents
+  - regression-testing
+  - contract-testing
+  - gemini
+  - vertex-ai
+  - determinism
+  - verification

@@ -2,6 +2,25 @@
 
 All notable changes are documented here. This project follows Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- **Fail-closed grounding score enforcement (`contracts.py`)**: Fixed `min_grounding_score` silently passing when `confidence_score` was `0.0` (falsy float) or when `grounding_supports` was empty/missing, and rejected non-finite (`NaN`/`Inf`) or boolean scores.
+- **Grounding & citation spoofing hardening (`contracts.py`)**: Prevented origin-prefix bypasses on `allowed_grounding_sources` (e.g., `https://corp.test` matching `https://corp.test.evil.com`), rejected `@` userinfo host spoofing on `allowed_citation_domains` / `allowed_grounding_sources`, failed closed on unattributed grounding chunks, and added support for Vertex AI `HARM_PROBABILITY_MEDIUM` / `HARM_PROBABILITY_HIGH` enum strings.
+- **Evidence redaction preserving token accounting (`evidence.py`)**: Fixed key-name redaction accidentally overwriting `token_usage` and `*_token_count` fields with `"[REDACTED]"` while expanding secret/PII pattern coverage (`Bearer`, `sk-...`, encrypted PEM private keys, and US phone numbers) to match `docs/APPROVALS.md` Gate 25.
+- **Pytest plugin file-path support & path safety (`pytest_plugin.py`)**: Fixed `agent_contract` to accept file paths and dicts for both `transcript` and `contract` (matching `README.md`) and sanitized `scenario.name` to prevent path traversal when writing failure evidence.
+- **Dead `ComparisonPolicy.normalize_whitespace` option (`comparison.py`)**: Wired whitespace normalization into `compare()` and aligned citation-domain extraction with nested `web.uri` entries.
+- **Strict static typing & formatting**: Resolved all `mypy` errors across `cli.py`, `service.py`, `recorder.py`, and `pytest_plugin.py`, enabled strict `[tool.mypy]` configuration in `pyproject.toml`, and enforced `ruff format --check` and `mypy` in CI.
+
+### Added
+
+- **Hardened bundle integrity verification (`evidence.py`, `cli.py`)**: `write_bundle` now hashes both `evidence.json` and `index.html` into `manifest.json`; `verify_bundle` fails closed on missing files, malformed manifests, path traversal, symlink escapes, and digest mismatches using constant-time comparison. Exposed `agentaxiom verify <evidence_dir>` and `agentaxiom --version` in the CLI.
+- **Structured CLI error handling & safe deserializers (`cli.py`, `contracts.py`, `comparison.py`, `models.py`)**: Added `Contract.from_dict` and `ComparisonPolicy.from_dict`, hardened `validate_transcript_data` against unexpected keys, booleans, and non-finite floats, and converted CLI I/O/validation/provider errors into structured JSON error payloads with exit code `2`.
+- **Canonical Unicode & set hashing (`models.py`)**: Normalized Unicode strings to NFC and sorted set/frozenset items in `stable_hash` for deterministic cross-platform digests.
+- **Violation secret redaction in GCP sinks (`exports.py`)**: Applied `redact()` to violation payloads in `format_gcp_log_entry` and `export_bigquery` and sanitized GCS object path segments.
+- **Runnable offline examples & adversarial test suite**: Added `examples/verified_run.py`, `examples/tampered_and_failing_run.py`, and `examples/sdk_and_cli_workflow.py`, plus `tests/test_adversarial_invariants.py`, `tests/test_cli_and_examples.py`, and `CITATION.cff`.
+
 ## [1.0.0] - 2026-10-27
 
 ### Added

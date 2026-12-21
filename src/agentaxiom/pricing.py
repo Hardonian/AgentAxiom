@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+
+def _validate_non_negative_rate(name: str, value: Any) -> None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value < 0:
+        raise ValueError(f"{name} must be a non-negative finite number")
 
 
 @dataclass
@@ -16,6 +22,13 @@ class ModelPricing:
     thinking_per_million_usd: float | None = None
     effective_date: str | None = None
     source: str | None = None
+
+    def __post_init__(self) -> None:
+        _validate_non_negative_rate("input_per_million_usd", self.input_per_million_usd)
+        _validate_non_negative_rate("output_per_million_usd", self.output_per_million_usd)
+        _validate_non_negative_rate("cached_read_per_million_usd", self.cached_read_per_million_usd)
+        if self.thinking_per_million_usd is not None:
+            _validate_non_negative_rate("thinking_per_million_usd", self.thinking_per_million_usd)
 
 
 @dataclass
@@ -28,8 +41,17 @@ class PricingCatalog:
     @classmethod
     def from_json(cls, path: str | Path) -> PricingCatalog:
         """Loads a catalog file; unknown rate keys fail loudly instead of silently dropping."""
-        data: dict[str, Any] = json.loads(Path(path).read_text(encoding="utf-8"))
-        rates = {name: ModelPricing(**spec) for name, spec in data.get("rates", {}).items()}
+        data: Any = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("pricing catalog must be a JSON object")
+        raw_rates = data.get("rates", {})
+        if not isinstance(raw_rates, dict):
+            raise ValueError("pricing catalog 'rates' must be a JSON object")
+        rates: dict[str, ModelPricing] = {}
+        for name, spec in raw_rates.items():
+            if not isinstance(name, str) or not isinstance(spec, dict):
+                raise ValueError("each pricing catalog rate must map a model name to an object")
+            rates[name] = ModelPricing(**spec)
         return cls(
             rates=rates,
             version=data.get("version", "user-supplied"),
@@ -56,6 +78,10 @@ class PricingCatalog:
         rate = self.rates.get(model)
         if not rate:
             return 0.0
+        for token_key in ("input", "output", "cached", "thoughts"):
+            raw = usage.get(token_key, 0)
+            if not isinstance(raw, int) or isinstance(raw, bool) or raw < 0:
+                raise ValueError(f"token usage '{token_key}' must be a non-negative integer")
         input_tokens = usage.get("input", 0)
         output_tokens = usage.get("output", 0)
         cached_tokens = usage.get("cached", 0)
@@ -67,9 +93,7 @@ class PricingCatalog:
         cached_cost = cached_tokens * rate.cached_read_per_million_usd
 
         thinking_rate = (
-            rate.thinking_per_million_usd
-            if rate.thinking_per_million_usd is not None
-            else rate.output_per_million_usd
+            rate.thinking_per_million_usd if rate.thinking_per_million_usd is not None else rate.output_per_million_usd
         )
         standard_output = max(0, output_tokens - thinking_tokens) if thinking_tokens else output_tokens
         output_cost = standard_output * rate.output_per_million_usd + thinking_tokens * thinking_rate
