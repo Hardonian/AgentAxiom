@@ -2,9 +2,12 @@
 
 All notable changes are documented here. This project follows Semantic Versioning.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-21
 
 ### Fixed
+
+- Redact sensitive telemetry before writing golden fixtures and exporting Promptfoo configs. Report invalid records and non-missing-file read errors.
+- Compile WASM before handing it to Extism and configure worker execution with a five-second timeout and memory limits.
 
 - **Fail-closed grounding score enforcement (`contracts.py`)**: Fixed `min_grounding_score` silently passing when `confidence_score` was `0.0` (falsy float) or when `grounding_supports` was empty/missing, and rejected non-finite (`NaN`/`Inf`) or boolean scores.
 - **Grounding & citation spoofing hardening (`contracts.py`)**: Prevented origin-prefix bypasses on `allowed_grounding_sources` (e.g., `https://corp.test` matching `https://corp.test.evil.com`), rejected `@` userinfo host spoofing on `allowed_citation_domains` / `allowed_grounding_sources`, failed closed on unattributed grounding chunks, and added support for Vertex AI `HARM_PROBABILITY_MEDIUM` / `HARM_PROBABILITY_HIGH` enum strings.

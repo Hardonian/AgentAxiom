@@ -4,6 +4,8 @@
 import { readFile } from 'node:fs/promises';
 
 export interface WasmToolRequest {
+  // The embedding application must select a trusted module and host policy.
+  // Never forward a model-provided path or allowlist.
   readonly wasmPath: string;
   readonly fnName: string;
   readonly inputJson: string;
@@ -20,12 +22,14 @@ export async function runSandboxedWasmTool(req: WasmToolRequest): Promise<WasmTo
   try {
     const wasmBytes = await readFile(req.wasmPath);
     // Dynamic import keeps Termux startup lean and fails cleanly if @extism/extism isn't installed yet
-    const extismMod: unknown = await import('@extism/extism');
-    if (typeof extismMod !== 'object' || extismMod === null || !('default' in extismMod)) {
+    const { default: createPlugin } = await import('@extism/extism');
+    if (typeof createPlugin !== 'function') {
       return { ok: false, output: '', error: 'Invalid @extism/extism module export.' };
     }
-    const createPlugin = (extismMod as { default: (src: Uint8Array, opts: Record<string, unknown>) => Promise<{ call: (fn: string, data: string) => Promise<{ text: () => string } | null>; close: () => Promise<void> }> }).default;
-    const plugin = await createPlugin(wasmBytes, {
+    const plugin = await createPlugin(await WebAssembly.compile(wasmBytes), {
+      runInWorker: true,
+      timeoutMs: 5_000,
+      memory: { maxPages: 1024, maxHttpResponseBytes: 4 * 1024 * 1024 },
       useWasi: true,
       allowedHosts: req.allowedHosts ? [...req.allowedHosts] : [],
     });

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agentaxiom"
-version = "1.0.0"
+version = "1.1.0"
 description = "Evidence-first regression and contract testing for Gemini and Vertex AI agents."
 readme = "README.md"
 requires-python = ">=3.10"

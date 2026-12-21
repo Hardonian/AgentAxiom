@@ -2,6 +2,7 @@
 // Exports captured .agentaxiom/golden-evals.jsonl anomalies into a Promptfoo-compatible config.
 
 import { readFile, writeFile } from 'node:fs/promises';
+import { redactTelemetry } from './redact.ts';
 
 export interface ExportResult {
   readonly exportedCount: number;
@@ -15,19 +16,30 @@ export async function exportToPromptfooConfig(
   let raw = '';
   try {
     raw = await readFile(jsonlPath, 'utf8');
-  } catch {
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     return { exportedCount: 0, configPath: outputPath };
   }
 
   const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
   const tests = lines.map((line, idx) => {
-    const parsed: unknown = JSON.parse(line);
-    const rec = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line, redactTelemetry);
+    } catch {
+      throw new SyntaxError('Invalid JSON in fixture #' + (idx + 1));
+    }
+    const rec = parsed as Record<string, unknown>;
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec) ||
+        typeof rec.toolName !== 'string' || !rec.toolName.trim() ||
+        !rec.inputSnapshot || typeof rec.inputSnapshot !== 'object' || Array.isArray(rec.inputSnapshot)) {
+      throw new TypeError('Invalid fixture #' + (idx + 1));
+    }
     return {
-      description: `Captured anomaly #${idx + 1}: ${String(rec.toolName ?? 'unknown-tool')}`,
+      description: `Captured anomaly #${idx + 1}: ${rec.toolName}`,
       vars: {
-        tool: String(rec.toolName ?? 'unknown'),
-        input: JSON.stringify(rec.inputSnapshot ?? {}),
+        tool: rec.toolName,
+        input: JSON.stringify(rec.inputSnapshot),
       },
       assert: [
         { type: 'is-json' },
