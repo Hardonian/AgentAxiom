@@ -8,6 +8,33 @@ AgentAxiom brings reliable software engineering rigor to Google Cloud AI develop
 
 ---
 
+## 60-Second Proof (zero credentials, offline)
+
+```bash
+# 1) Verified pass: committed fixture satisfies the committed contract
+uv run agentaxiom check examples/fixture.json examples/contract.json --evidence-dir /tmp/ax-pass
+# -> {"passed": true, "violations": []}                                    exit 0
+
+# 2) Tampered transcript: drop a required tool call -> fail-closed rejection
+python -c 'import json; d=json.load(open("examples/fixture.json")); d["invocation"]["tool_calls"]=[]; json.dump(d, open("/tmp/ax-tampered.json","w"))'
+uv run agentaxiom check /tmp/ax-tampered.json examples/contract.json --evidence-dir /tmp/ax-fail
+# -> {"passed": false, "violations": [{"kind": "tool_missing", "tool": "search"}]}   exit 1
+
+# 3) Tampered evidence bundle: manifest digest mismatch -> verify_bundle is False
+uv run python -c 'from pathlib import Path; from agentaxiom.evidence import verify_bundle; p=Path("/tmp/ax-pass/evidence.json"); p.write_text(p.read_text().replace("Yes.","No.")); print(verify_bundle("/tmp/ax-pass"))'
+# -> False
+```
+
+**Trust boundaries.** This runs entirely offline against committed fixtures: no model
+calls, no Google Cloud credentials, no network. A passing check means the transcript
+satisfied the contract's declared assertions only (schema, required tools, citations,
+latency/cost caps) — not that the agent is correct, safe, or well-grounded. The evidence
+manifest is an unsigned SHA-256 digest of `evidence.json`: it catches accidental edits
+and partial writes, but anyone who can rewrite both `manifest.json` and `evidence.json`
+can recompute the digest. Signing/attestation is not included.
+
+---
+
 ## Why Google Developers Choose AgentAxiom
 
 1. **Zero-Touch SDK Recording (`google-genai`)**: Wrap `genai.Client` in a 2-line context manager. No framework rewrites.
